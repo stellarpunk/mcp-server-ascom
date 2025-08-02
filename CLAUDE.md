@@ -2,6 +2,10 @@
 
 Bridge ASCOM devices to Claude via MCP. **Now with Visual Feedback & Type-Safe SDK!**
 
+## Testing Philosophy: Hardware-First Validation
+
+**IMPORTANT**: We follow IoT imaging device best practices - test with real hardware FIRST, then write tests based on actual behavior. This prevents "uninformed" tests that don't reflect real operations.
+
 ## What's New in v0.5.0
 - 👁️ **Visual Feedback**: See where telescope points with preview tools
 - 🎯 **Type-Safe SDK**: Pydantic models prevent parameter errors
@@ -208,20 +212,37 @@ export LOG_LEVEL=DEBUG
 
 ## Testing
 
+### Test Philosophy: Hardware-First Validation
+
+We follow IoT device testing best practices:
+1. **Execute workflows on real hardware** (User Acceptance Testing)
+2. **Document actual behavior and gaps**
+3. **Write tests based on real operations**
+4. **Optimize MCP tools from findings**
+
+This prevents writing "uninformed" tests that don't match device reality.
+
 ### Test Structure
 ```
 tests/
-├── unit/          # Core logic (40+ tests, all pass)
-├── integration/   # Real simulator tests (NEW!)
-│   ├── test_discovery_timeout.py      # Discovery optimization
-│   ├── test_iot_connection_pattern.py # Direct connections
-│   ├── test_event_stream.py          # Seestar events
-│   └── test_observation_workflow.py   # Complete sessions
-├── mcp/          # Protocol validation
-│   ├── test_protocol.py              # Basic MCP tests
-│   ├── test_ascom_endpoint_mapping.py # HTTP mapping
-│   └── test_*_patterns.py            # Usage examples
+├── unit/              # Core logic tests
+│   └── test_seestar_operations.py    # Real device patterns
+├── integration/       # Device integration tests
+├── workflows/         # Real-world operation sequences
+│   ├── seestar_mode_workflows.py     # Mode-specific operations
+│   └── terrestrial_viewing_workflow.py # Scenery mode example
+├── lifecycle/         # IoT device lifecycle tests
+│   └── test_terrestrial_viewing_lifecycle.py
+└── mcp/              # Protocol validation
 ```
+
+### Mode-Specific Workflows
+
+Each Seestar mode has unique operational patterns:
+- **Scenery**: Terrestrial viewing, no tracking
+- **Star**: Sidereal tracking, long exposures
+- **Moon**: Lunar rate, lucky imaging
+- **Sun**: ⚠️ REQUIRES SOLAR FILTER, safety critical
 
 ### Running Tests
 ```bash

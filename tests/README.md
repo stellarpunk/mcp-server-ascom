@@ -4,38 +4,63 @@
 
 This directory contains comprehensive tests for the ASCOM MCP server using FastMCP 2.0 patterns. We follow a simplified two-layer testing architecture that validates both the implementation logic and the MCP protocol translation.
 
-## Testing Philosophy
+## Testing Philosophy: Hardware-in-the-Loop (HIL) Validation
+
+We follow IoT imaging device best practices with a **Hardware-First approach**:
+
+1. **Execute on Real Hardware** - Run workflows on actual devices (User Acceptance Testing)
+2. **Document Actual Behavior** - Record what works, what doesn't, timing, events
+3. **Identify Gaps** - Find missing features, awkward sequences, safety issues
+4. **Write Informed Tests** - Create tests based on real device behavior
+5. **Optimize MCP Tools** - Enhance tools to match actual usage patterns
+
+This **Hardware-in-the-Loop (HIL) validation cycle** ensures our tests reflect reality, not assumptions.
 
 Our MCP server acts as a "USB cable" between MCP clients (like Claude) and ASCOM Alpaca devices:
 
 ```
 Claude/Client → MCP Protocol → Our Server → HTTP/Alpaca → seestar_alp → Telescope
+                                    ↑                           ↑
+                                    └─── HIL Validation ────────┘
 ```
 
-Tests validate both ends of this translation layer.
+Tests validate both ends of this translation layer, informed by real hardware behavior.
 
 ## Test Structure
 
 ```
 tests/
+├── workflows/               # Real hardware operation sequences (HIL)
+│   ├── seestar_mode_workflows.py      # Mode-specific operations
+│   └── terrestrial_viewing_workflow.py # Complete scenery workflow
+├── lifecycle/               # IoT device lifecycle validation  
+│   └── test_terrestrial_viewing_lifecycle.py
 ├── unit/                    # Core logic testing
+│   ├── test_seestar_operations.py    # Real device behavior tests
 │   ├── test_discovery_tools.py
 │   ├── test_telescope_tools.py
 │   ├── test_camera_tools.py
 │   ├── test_device_manager.py
-│   └── test_simulator_discovery.py
+│   └── test_seestar_validation.py
+├── integration/             # Device integration tests
+│   ├── test_iot_connection_pattern.py
+│   ├── test_event_stream.py
+│   └── test_observation_workflow.py
 ├── mcp/                     # MCP protocol validation
 │   ├── test_protocol.py     # Basic protocol tests
-│   ├── test_ascom_endpoint_mapping.py  # HTTP endpoint validation
-│   ├── test_ascom_compliance.py        # ASCOM standard compliance
-│   ├── test_telescope_patterns.py      # Telescope workflow examples
-│   ├── test_camera_patterns.py         # Camera workflow examples
-│   ├── test_resource_patterns.py       # Resource access patterns
-│   └── README.md           # MCP testing documentation
+│   └── test_ascom_endpoint_mapping.py  # HTTP endpoint validation
 ├── conftest.py             # Shared fixtures
 ├── base.py                 # Base test classes
 └── utils.py                # Test utilities
 ```
+
+### Test Categories
+
+1. **Workflows** - Execute on real hardware to validate operations
+2. **Lifecycle** - Test complete device state transitions
+3. **Unit** - Test individual functions with realistic mocks
+4. **Integration** - Test device communication patterns
+5. **MCP** - Validate protocol compliance
 
 ## Running Tests
 
