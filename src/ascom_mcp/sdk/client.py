@@ -5,7 +5,7 @@ Provides type-safe access to all telescope operations with visual feedback suppo
 """
 
 import json
-from contextlib import asynccontextmanager
+# Removed asynccontextmanager - using direct implementation
 from typing import Any
 
 import aiohttp
@@ -83,7 +83,6 @@ class SeestarClient:
         self._initialized = False
         self._connected = False
 
-    @asynccontextmanager
     async def __aenter__(self):
         """Async context manager entry."""
         self.session = aiohttp.ClientSession(
@@ -107,7 +106,8 @@ class SeestarClient:
                 {"Connected": True}
             )
 
-            if response.get("Value"):
+            # Check if successful (ErrorNumber == 0)
+            if response.get("ErrorNumber", -1) == 0:
                 self._connected = True
                 logger.info(f"Connected to Seestar at {self.host}")
                 return True

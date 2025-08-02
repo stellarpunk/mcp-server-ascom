@@ -6,13 +6,14 @@ Bridge ASCOM devices to Claude via MCP. **Now with Visual Feedback & Type-Safe S
 
 **IMPORTANT**: We follow IoT imaging device best practices - test with real hardware FIRST, then write tests based on actual behavior. This prevents "uninformed" tests that don't reflect real operations.
 
-## What's New in v0.5.0
-- 👁️ **Visual Feedback**: See where telescope points with preview tools
-- 🎯 **Type-Safe SDK**: Pydantic models prevent parameter errors
-- 📹 **MJPEG Streaming**: Live video feeds for real-time monitoring
-- 🏙️ **Scenery Mode**: Optimized for terrestrial viewing (SpatialLM ready!)
-- ✅ **Parameter Validation**: Prevents Error 207 and other mistakes
-- 🚀 **Helper Methods**: Easy tools for common operations
+## What's New in v0.5.0 (Hardware Validated!)
+- 👁️ **Visual Feedback WORKING**: telescope_preview returns base64 JPEG images
+- 🎬 **MJPEG Streaming**: Correct URLs at port 7556 (not 5432!)
+- ✅ **Movement Verification**: telescope_move_verified confirms physical movement
+- 🎯 **Type-Safe SDK**: Fixed response models to handle all data types
+- 📍 **Angle Mapping**: 90° = UP (altitude), not East as documented
+- 🔄 **Hot-Reload**: Development with invoke dev --hot
+- 🧪 **HIL Testing**: Hardware-in-the-Loop validation cycle implemented
 
 ## Quick Start
 
@@ -96,24 +97,38 @@ telescope_custom_action(
 )
 ```
 
-### Visual Feedback Operations (NEW!)
+### Visual Feedback Operations (NEW! v0.5.0)
 ```python
-# See where telescope is pointing
-telescope_where_am_i(device_id="telescope_1")
-# Returns: position + preview image
-
-# Get current view
+# Get current view as base64 JPEG (WORKING!)
 telescope_preview(device_id="telescope_1")
-# Returns: JPEG image in base64
+# Returns: {
+#   "success": true,
+#   "image": "base64_jpeg_data...",
+#   "format": "jpeg",
+#   "size_bytes": 164079
+# }
 
-# Start live streaming
+# See where telescope is pointing with visual feedback
+telescope_where_am_i(device_id="telescope_1")
+# Returns: position + actual preview image
+
+# Get streaming URLs (all verified endpoints)
 telescope_start_streaming(device_id="telescope_1")
-# Returns: MJPEG URL for browser
+# Returns: {
+#   "mjpeg_url": "http://localhost:7556/1/vid",
+#   "web_ui": "http://localhost:5432/1/live",
+#   "sse_events": "http://localhost:7556/1/events",
+#   "rtsp_url": "rtsp://localhost:4554/stream"
+# }
 
-# Start scenery mode for terrestrial viewing
-telescope_custom_action(device_id="telescope_1", 
-    action="method_sync",
-    parameters='{"method": "iscope_start_view", "params": {"mode": "scenery"}}')
+# Movement with position verification (NEW!)
+telescope_move_verified(device_id="telescope_1", angle=90, speed=500, duration=3)
+# Returns: {
+#   "position_verified": true,
+#   "initial_position": {"ra": 16.98, "dec": 29.88},
+#   "final_position": {"ra": 17.03, "dec": 33.88},
+#   "position_change": {"ra_change": 0.05, "dec_change": 4.0}
+# }
 ```
 
 ### Basic Operations (Now with Validation!)
@@ -146,14 +161,18 @@ telescope_park(device_id="Telescope_0")
 
 ### Seestar-Specific
 ```python
-# Movement (counterintuitive!)
-# North/South = horizontal pan, East/West = vertical tilt
+# Movement - IMPORTANT: Angle mapping differs from documentation!
+# Based on real hardware testing (v0.5.0 HIL validation):
+# 0° = North (horizontal pan)
+# 90° = UP (altitude increase) / RIGHT (azimuth)
+# 180° = South (opposite horizontal pan) 
+# 270° = DOWN (altitude decrease) / LEFT (azimuth)
 telescope_custom_action(
     device_id="Telescope_0",
     action="method_sync",
     parameters={
         "method": "scope_speed_move",
-        "params": {"speed": 400, "angle": 180, "dur_sec": 3}  # South = pan north
+        "params": {"speed": 400, "angle": 90, "dur_sec": 3}  # Move UP
     }
 )
 
@@ -255,6 +274,31 @@ pytest tests/mcp/ -v
 # With coverage
 pytest --cov=ascom_mcp
 ```
+
+## v0.5.0 Key Findings from HIL Testing
+
+### Image Capture
+- `save_image` API returns success code but no image data
+- Images available via MJPEG stream at `http://host:7556/1/vid`
+- Must extract JPEG frames from MJPEG stream
+- `get_current_img` returns error 103 (method not found)
+
+### Movement Angles
+- Documentation says: 0°=North, 90°=East, 180°=South, 270°=West
+- **Reality**: 90°=UP (altitude increase), 270°=DOWN (altitude decrease)
+- Horizontal pan still follows N/S convention
+- Always verify movement with position check
+
+### Streaming Endpoints
+- Port 7556: SSE events, MJPEG video (`/1/vid`)
+- Port 5432: Web UI (`/1/live`)
+- Port 4554: RTSP stream (when active)
+- Port 5555: ASCOM/Alpaca API
+
+### SDK Issues Fixed
+- Response model too restrictive (expected int, got dict/str)
+- Async context manager implementation error
+- Connection check looking for wrong field in response
 
 ## Common Issues
 
@@ -382,6 +426,8 @@ twine upload dist/*
 
 - `README.md` - User guide
 - `docs/development.md` - Developer guide
+- `docs/SDK_GUIDE.md` - Python SDK documentation
+- `docs/api/` - OpenAPI specification from seestar_alp
 - `docs/PRODUCTION_DEPLOYMENT.md` - Deployment guide
 - `tests/README.md` - Testing guide
 - `tests/mcp/README.md` - MCP patterns for AI

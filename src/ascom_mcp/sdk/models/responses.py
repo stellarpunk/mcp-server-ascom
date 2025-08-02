@@ -5,7 +5,7 @@ Type-safe representations of all command responses.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -15,7 +15,7 @@ class SeestarResponse(BaseModel):
 
     jsonrpc: str = Field(default="2.0")
     method: str | None = None
-    result: int | None = None
+    result: Any = None  # Can be int, str, dict, list depending on method
     code: int = Field(..., description="0 = success, non-zero = error")
     error: str | None = None
     id: int | None = None

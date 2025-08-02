@@ -56,12 +56,10 @@ Movement and positioning with visual feedback:
 await client.telescope.goto(ra=10.5, dec=41.2)
 await client.telescope.move_direction("north", duration=3)
 
-# With visual feedback
-preview = await client.telescope.goto_with_preview(ra=10.5, dec=41.2)
-# Returns current position, target, movement delta, and preview image
-
-# Quick look in a direction
-frame = await client.telescope.quick_look("east", duration=2)
+# Visual feedback (Note: Direct image capture in development for v0.6.0)
+position = await client.telescope.goto(ra=10.5, dec=41.2)
+# Returns current position, target, movement delta
+# For visual feedback, use streaming endpoints below
 
 # Tracking control (Error 207 safe!)
 await client.telescope.set_tracking(enabled=True)
@@ -71,7 +69,8 @@ await client.telescope.goto_preset("manhattan_skyline")
 
 # Where am I?
 status = await client.telescope.where_am_i()
-# Returns position + preview image + tracking state
+# Returns position + tracking state
+# For visual preview, see StreamingService below
 ```
 
 ### ViewingService  
@@ -101,49 +100,41 @@ print(f"Mode: {status.mode}, Stacking: {status.stacking}")
 Capture and manage images:
 
 ```python
-# Simple frame capture
-jpeg_bytes = await client.imaging.capture_frame()
+# Note: Direct frame capture methods are in development for v0.6.0
+# The device's get_current_img method is not implemented
 
-# With metadata
-frame = await client.imaging.capture_frame_with_metadata()
-print(f"Captured at {frame.timestamp}, {frame.size_kb:.1f}KB")
-frame.save("capture.jpg")
-
-# Stacking
+# Stacking control (works now)
 await client.imaging.start_stacking("Orion Nebula", mode="star")
 info = await client.imaging.get_stacking_info()
 print(f"Stacked {info.stack_count} frames")
 
-# Multi-direction preview
-previews = await client.imaging.capture_preview_grid(
-    directions=["north", "east", "south", "west"]
-)
-# Returns dict with frame for each direction
+# Save current stacked image
+await client.imaging.save_image(name="my_capture")
+
+# For real-time visual feedback, use StreamingService URLs above
+# Future v0.6.0 will add:
+# - Direct frame capture from RTSP stream
+# - Preview grid capture
+# - Frame metadata extraction
 ```
 
 ### StreamingService
 
-Live video feeds:
+Live video feeds (Currently the primary method for visual feedback):
 
 ```python
-# Get MJPEG URL
-mjpeg_url = client.streaming.get_mjpeg_url()
-print(f"Open in browser: {mjpeg_url}")
+# Get streaming URLs
+stream_info = await client.streaming.get_stream_info()
+print(f"RTSP URL: {stream_info.rtsp_url}")       # rtsp://seestar.local:4554/stream
+print(f"Web UI: {stream_info.web_ui}")           # http://seestar.local:5432/1/
+print(f"MJPEG: {stream_info.mjpeg_url}")        # http://seestar.local:5432/1/live
 
-# Start/stop streaming
-await client.streaming.start_streaming()
-status = await client.streaming.get_status()
+# Ensure streaming is active
+await client.streaming.ensure_streaming()
+# Starts view mode if needed
 
-# Stream frames programmatically
-async for frame in client.streaming.stream_frames():
-    # Process each JPEG frame
-    process_frame(frame)
-    
-# Record video segment
-frames = await client.streaming.capture_video_segment(
-    duration_seconds=10,
-    output_file="capture.avi"
-)
+# Note: Direct frame capture and recording features planned for v0.6.0
+# Currently use web UI or RTSP client for visual feedback
 ```
 
 ### FocusService

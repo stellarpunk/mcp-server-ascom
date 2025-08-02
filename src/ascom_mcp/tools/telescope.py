@@ -414,17 +414,21 @@ class TelescopeTools(BaseDeviceTools):
             telescope = connected.client
 
             logger.info(f"Executing custom action: {action}")
+            logger.info(f"Device info: {connected.device.name} at {connected.device.host}:{connected.device.port}")
 
             # Convert parameters to JSON string for ASCOM
             if parameters:
                 import json
 
                 param_str = json.dumps(parameters)
+                logger.info(f"Parameters: {param_str}")
             else:
                 param_str = ""
 
             # Execute action
+            logger.info(f"Calling telescope.Action({action}, {param_str})")
             result = telescope.Action(action, param_str)
+            logger.info(f"Action result: {result}")
 
             # Try to parse result as JSON
             try:

@@ -4,6 +4,8 @@ import subprocess
 import time
 import requests
 import os
+from datetime import datetime
+from pathlib import Path
 
 
 @task
@@ -111,13 +113,14 @@ def test_connection(c):
 
 
 @task
-def dev(c, hot=False, transport="stdio", log_file=None):
+def dev(c, hot=False, transport="stdio", log_file=None, hil_test=False):
     """Run MCP server in development mode
     
     Args:
         hot: Enable hot-reload with watchmedo
         transport: Transport type (stdio, sse, streamable-http)
         log_file: Optional log file to capture output (e.g. 'mcp.log')
+        hil_test: Enable Hardware-in-the-Loop test mode with enhanced logging
     """
     print("🚀 Starting ASCOM MCP in development mode...")
     env = os.environ.copy()
@@ -126,6 +129,35 @@ def dev(c, hot=False, transport="stdio", log_file=None):
         "ASCOM_DIRECT_DEVICES": "telescope_1:localhost:5555:Seestar S50,telescope_99:localhost:4700:Simulator"
     })
     
+    # HIL Test Mode Setup
+    if hil_test:
+        # Create test session directory
+        session_timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        session_dir = Path(f"test_sessions/{session_timestamp}")
+        session_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Set up test environment
+        log_file = str(session_dir / "mcp_hil.log")
+        env["LOG_LEVEL"] = "DEBUG"
+        env["MCP_TEST_SESSION"] = str(session_dir)
+        
+        # Create session info file
+        session_info = {
+            "timestamp": session_timestamp,
+            "transport": transport,
+            "hot_reload": hot,
+            "device": "telescope_1:localhost:5555:Seestar S50"
+        }
+        with open(session_dir / "session_info.json", "w") as f:
+            import json
+            json.dump(session_info, f, indent=2)
+        
+        print(f"🧪 HIL Test Mode Enabled")
+        print(f"📁 Session Directory: {session_dir}")
+        print(f"📝 Log File: {log_file}")
+        print(f"🔍 Monitor: tail -f {log_file} | jq")
+        print("-" * 50)
+    
     base_cmd = f"python -m ascom_mcp --transport {transport}"
     if transport != "stdio":
         base_cmd += " --port 3000"
@@ -133,9 +165,10 @@ def dev(c, hot=False, transport="stdio", log_file=None):
     # Add logging output (captures both stdout and stderr)
     if log_file:
         base_cmd = f"{base_cmd} 2>&1 | tee {log_file}"
-        print(f"📝 Logging output to {log_file} (including stderr)")
-        print(f"   Tail in another terminal: tail -f {log_file}")
-        print(f"   Filter events: tail -f {log_file} | grep -E 'EventBus|event|blinker'")
+        if not hil_test:  # Only print if not already printed by HIL mode
+            print(f"📝 Logging output to {log_file} (including stderr)")
+            print(f"   Tail in another terminal: tail -f {log_file}")
+            print(f"   Filter events: tail -f {log_file} | grep -E 'EventBus|event|blinker'")
     
     if hot:
         # Install watchdog if needed
@@ -181,3 +214,88 @@ def monitor(c, follow=True):
     else:
         print(f"📜 Last 50 lines of {log_file}:")
         c.run(f"tail -n 50 {log_file}", pty=True)
+
+
+@task
+def hil_start(c, mode="terrestrial"):
+    """Start HIL test session
+    
+    Args:
+        mode: Test mode (terrestrial, star, moon, sun)
+    """
+    print(f"🧪 Starting HIL test session for {mode} mode")
+    c.run("invoke dev --hot --hil-test --transport=stdio", pty=True)
+
+
+@task
+def hil_analyze(c, session=None):
+    """Analyze HIL test results
+    
+    Args:
+        session: Session directory name (defaults to latest)
+    """
+    sessions_dir = Path("test_sessions")
+    
+    if not sessions_dir.exists():
+        print("❌ No test sessions found")
+        return
+        
+    if session:
+        session_path = sessions_dir / session
+    else:
+        # Get latest session
+        sessions = sorted(sessions_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not sessions:
+            print("❌ No test sessions found")
+            return
+        session_path = sessions[0]
+    
+    print(f"📊 Analyzing session: {session_path.name}")
+    
+    # Check if analyzer exists
+    analyzer_path = Path("src/ascom_mcp/utils/test_analyzer.py")
+    if analyzer_path.exists():
+        c.run(f"python -m ascom_mcp.utils.test_analyzer {session_path}")
+    else:
+        # Simple analysis for now
+        log_file = session_path / "mcp_hil.log"
+        if log_file.exists():
+            print("\n📈 Tool Timing Summary:")
+            c.run(f"grep 'tool_timing' {log_file} | jq -r '\"\\(.tool): \\(.duration_ms)ms (\\(.success))\"' | sort", 
+                  warn=True, shell="/bin/bash")
+            
+            print("\n📊 Success Rate:")
+            c.run(f"grep 'tool_timing' {log_file} | jq -r '.success' | sort | uniq -c", 
+                  warn=True, shell="/bin/bash")
+        else:
+            print("❌ No log file found in session")
+
+
+@task
+def hil_monitor(c, session=None):
+    """Monitor HIL test in real-time
+    
+    Args:
+        session: Session directory (defaults to latest)
+    """
+    sessions_dir = Path("test_sessions")
+    
+    if session:
+        session_path = sessions_dir / session
+    else:
+        # Get latest session
+        sessions = sorted(sessions_dir.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True)
+        if sessions:
+            session_path = sessions[0]
+        else:
+            print("❌ No test sessions found")
+            return
+    
+    log_file = session_path / "mcp_hil.log"
+    if log_file.exists():
+        print(f"📊 Monitoring HIL session: {session_path.name}")
+        print("🔍 Tool executions:")
+        c.run(f"tail -f {log_file} | grep --line-buffered 'tool_timing' | jq -r '\"[\\(.timestamp)] \\(.tool): \\(.duration_ms)ms - \\(if .success then \"✅\" else \"❌\" end)\"'", 
+              pty=True, shell="/bin/bash")
+    else:
+        print(f"❌ Log file not found: {log_file}")

@@ -156,6 +156,8 @@ See [troubleshooting.md](docs/troubleshooting.md).
 
 - [Development](docs/development.md) - Contributing guide
 - [Seestar Integration](docs/seestar_integration.md) - S50 setup
+- [SDK Guide](docs/SDK_GUIDE.md) - Python SDK documentation
+- [API Reference](docs/api/) - OpenAPI specification and docs
 - [Examples](examples/) - Code samples
 - [Troubleshooting](docs/troubleshooting.md) - Common issues
 

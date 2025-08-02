@@ -7,15 +7,20 @@ FastMCP is now the recommended approach for MCP servers in Python.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
 import time
+import functools
 from contextlib import asynccontextmanager
-from typing import Any
+from datetime import datetime
+from typing import Any, Callable
 
+import aiohttp
 from fastmcp import FastMCP, Context
 from fastmcp.exceptions import ToolError
+from fastmcp.utilities.types import Image
 
 from . import __version__
 from .ascom_logging import StructuredLogger
@@ -30,6 +35,56 @@ from .tools.telescope import TelescopeTools
 
 # Structured logger (logs to stderr per MCP spec)
 logger = StructuredLogger("ascom.server")
+
+# Timing decorator for HIL testing
+def timed_tool(func: Callable) -> Callable:
+    """Add timing and enhanced logging to MCP tools for HIL testing."""
+    @functools.wraps(func)
+    async def wrapper(ctx: Context, *args, **kwargs):
+        start_time = time.time()
+        tool_name = func.__name__
+        
+        # Log tool start with parameters (sensitive data sanitized)
+        params_log = {k: v for k, v in kwargs.items() if k != "parameters"}
+        if "parameters" in kwargs:
+            params_log["parameters"] = "..." if kwargs["parameters"] else None
+        
+        await ctx.info(f"{tool_name}_start: {params_log}")
+        
+        try:
+            result = await func(ctx, *args, **kwargs)
+            duration_ms = (time.time() - start_time) * 1000
+            
+            # Log success with timing
+            await ctx.info(f"{tool_name}_complete: duration_ms={round(duration_ms, 2)}, success=True")
+            
+            # Also log to structured logger for HIL analysis
+            if os.environ.get("MCP_TEST_SESSION"):
+                logger.info("tool_timing", 
+                          tool=tool_name,
+                          duration_ms=round(duration_ms, 2),
+                          success=True,
+                          params=params_log)
+            
+            return result
+            
+        except Exception as e:
+            duration_ms = (time.time() - start_time) * 1000
+            
+            # Log failure with timing
+            await ctx.error(f"{tool_name}_failed: duration_ms={round(duration_ms, 2)}, error={str(e)}")
+            
+            # Also log to structured logger for HIL analysis
+            if os.environ.get("MCP_TEST_SESSION"):
+                logger.error("tool_timing",
+                           tool=tool_name,
+                           duration_ms=round(duration_ms, 2),
+                           success=False,
+                           error=str(e),
+                           params=params_log)
+            
+            raise
+    return wrapper
 
 # Create the FastMCP server
 mcp = FastMCP("ASCOM MCP Server")
@@ -131,6 +186,7 @@ async def ensure_initialized():
 
 # Discovery tools
 @mcp.tool()
+@timed_tool
 async def discover_ascom_devices(ctx: Context, timeout: float = 5.0) -> dict[str, Any]:
     """Discover ASCOM devices on the network.
 
@@ -159,6 +215,7 @@ async def discover_ascom_devices(ctx: Context, timeout: float = 5.0) -> dict[str
 
 
 @mcp.tool()
+@timed_tool
 async def get_device_info(ctx: Context, device_id: str) -> dict[str, Any]:
     """Get detailed information about a specific ASCOM device.
 
@@ -184,6 +241,7 @@ async def get_device_info(ctx: Context, device_id: str) -> dict[str, Any]:
 
 # Telescope tools
 @mcp.tool()
+@timed_tool
 async def telescope_connect(ctx: Context, device_id: str) -> dict[str, Any]:
     """Connect to an ASCOM telescope.
 
@@ -213,6 +271,7 @@ async def telescope_connect(ctx: Context, device_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_disconnect(ctx: Context, device_id: str) -> dict[str, Any]:
     """Disconnect from an ASCOM telescope.
 
@@ -237,6 +296,7 @@ async def telescope_disconnect(ctx: Context, device_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_goto(ctx: Context, device_id: str, ra: float, dec: float) -> dict[str, Any]:
     """Slew telescope to specific coordinates.
 
@@ -263,6 +323,7 @@ async def telescope_goto(ctx: Context, device_id: str, ra: float, dec: float) ->
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_goto_object(ctx: Context, device_id: str, object_name: str) -> dict[str, Any]:
     """Slew telescope to a named celestial object.
 
@@ -291,6 +352,7 @@ async def telescope_goto_object(ctx: Context, device_id: str, object_name: str) 
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_get_position(ctx: Context, device_id: str) -> dict[str, Any]:
     """Get current telescope position.
 
@@ -315,6 +377,7 @@ async def telescope_get_position(ctx: Context, device_id: str) -> dict[str, Any]
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_park(ctx: Context, device_id: str) -> dict[str, Any]:
     """Park telescope at home position.
 
@@ -339,6 +402,7 @@ async def telescope_park(ctx: Context, device_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_custom_action(
     ctx: Context, device_id: str, action: str, parameters: str | dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -425,6 +489,7 @@ async def telescope_custom_action(
 
 # Visual feedback tools
 @mcp.tool()
+@timed_tool
 async def telescope_preview(ctx: Context, device_id: str) -> dict[str, Any]:
     """Get current telescope view as an image.
     
@@ -441,34 +506,44 @@ async def telescope_preview(ctx: Context, device_id: str) -> dict[str, Any]:
     await ctx.info(f"Capturing preview from {device_id}")
     
     try:
-        # Use custom action to get current image
-        result = await telescope_tools.custom_action(
-            device_id,
-            "method_sync",
-            {"method": "get_current_img"}
-        )
+        device_info = device_manager.get_connected_device(device_id)
+        if not device_info:
+            raise ToolError(f"Device '{device_id}' not connected", code="not_connected")
         
-        # Extract image data
-        if result.get("success") and result.get("result"):
-            import base64
-            image_data = result["result"].get("image_data", "")
-            
-            return {
-                "success": True,
-                "image": image_data,  # Base64 encoded
-                "format": "jpeg",
-                "timestamp": result["result"].get("Timestamp")
-            }
-            
-        # Fallback to MJPEG capture
-        await ctx.warning("Direct capture failed, trying MJPEG stream")
+        # Fetch frame from MJPEG stream at port 7556
+        stream_url = f"http://{device_info.host}:7556/1/vid"
+        await ctx.info(f"Fetching frame from {stream_url}")
         
-        # Would implement MJPEG frame grab here
-        return {
-            "success": False,
-            "error": "Preview capture not available",
-            "mjpeg_url": f"http://seestar.local:5432/img/live_stacking"
-        }
+        async with aiohttp.ClientSession() as session:
+            async with session.get(stream_url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+                if resp.status != 200:
+                    raise ToolError(f"Stream not available: HTTP {resp.status}")
+                
+                # Read MJPEG stream to extract one frame
+                content = b''
+                async for chunk in resp.content.iter_chunked(1024):
+                    content += chunk
+                    # Look for JPEG start marker
+                    if b'\xff\xd8' in content:
+                        # Read until JPEG end marker
+                        while b'\xff\xd9' not in content:
+                            chunk = await resp.content.read(1024)
+                            if not chunk:
+                                break
+                            content += chunk
+                        
+                        # Extract JPEG frame
+                        start = content.find(b'\xff\xd8')
+                        end = content.find(b'\xff\xd9') + 2
+                        if start >= 0 and end > start:
+                            image_data = content[start:end]
+                            
+                            await ctx.info(f"Captured frame: {len(image_data)} bytes")
+                            
+                            # Return using FastMCP Image helper
+                            return Image(data=image_data, format="jpeg")
+                
+                raise ToolError("No valid JPEG frame found in stream")
         
     except Exception as e:
         await ctx.error(f"Preview failed: {e}")
@@ -476,6 +551,7 @@ async def telescope_preview(ctx: Context, device_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_where_am_i(ctx: Context, device_id: str) -> dict[str, Any]:
     """Get current telescope position with visual preview.
     
@@ -507,9 +583,8 @@ async def telescope_where_am_i(ctx: Context, device_id: str) -> dict[str, Any]:
             {"method": "scope_get_track_state"}
         )
         
-        # Get preview (note: telescope_preview is an MCP tool, not in telescope_tools)
-        # For now, skip preview in this compound operation to avoid circular calls
-        preview_task = asyncio.create_task(asyncio.sleep(0))
+        # Get preview
+        preview_task = telescope_preview(ctx, device_id)
         
         # Run in parallel
         position, tracking, preview = await asyncio.gather(
@@ -538,7 +613,7 @@ async def telescope_where_am_i(ctx: Context, device_id: str) -> dict[str, Any]:
             track_data = tracking.get("result", {})
             result["tracking"] = track_data.get("tracking", False)
             
-        if isinstance(preview, dict) and preview.get("success"):
+        if isinstance(preview, Image):
             result["preview"] = preview
             
         return result
@@ -549,6 +624,7 @@ async def telescope_where_am_i(ctx: Context, device_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+@timed_tool
 async def telescope_start_streaming(ctx: Context, device_id: str) -> dict[str, Any]:
     """Start video streaming and return MJPEG URL.
     
@@ -565,25 +641,62 @@ async def telescope_start_streaming(ctx: Context, device_id: str) -> dict[str, A
     await ctx.info("Starting video stream")
     
     try:
-        # Start streaming
-        result = await telescope_tools.custom_action(
+        # Get current view state to check if streaming is available
+        view_state = await telescope_tools.custom_action(
             device_id,
             "method_sync",
-            {"method": "begin_streaming"}
+            {"method": "get_view_state"}
         )
         
-        if result.get("success"):
-            # Get device info for host
-            device = await device_manager.get_device(device_id)
-            host = device.host if device else "seestar.local"
+        if view_state.get("success") and view_state.get("result"):
+            view_info = view_state["result"].get("result", {})
+            view_data = view_info.get("View", {})
             
-            return {
-                "success": True,
-                "streaming": True,
-                "mjpeg_url": f"http://{host}:5432/img/live_stacking",
-                "frame_status_url": f"http://{host}:7556/1/vid/status",
-                "message": "Streaming started. Open mjpeg_url in browser for live view."
-            }
+            if view_data.get("state") == "working":
+                rtsp_data = view_data.get("RTSP", {})
+                rtsp_port = rtsp_data.get("port", 4554)
+                
+                # Get device info for host
+                device_info = device_manager.get_connected_device(device_id)
+                host = device_info.host if device_info else "localhost"
+                
+                return {
+                    "success": True,
+                    "streaming": True,
+                    "rtsp_url": f"rtsp://{host}:{rtsp_port}/stream",
+                    "mjpeg_url": f"http://{host}:7556/1/vid",
+                    "mjpeg_live_url": f"http://{host}:7556/1/vid",
+                    "web_ui": f"http://{host}:5432/1/live",
+                    "sse_events": f"http://{host}:7556/1/events",
+                    "view_mode": view_data.get("mode"),
+                    "state": view_data.get("state"),
+                    "message": f"Streaming available in {view_data.get('mode')} mode"
+                }
+            else:
+                # Need to start a view mode first
+                await ctx.warning("No active view mode, starting scenery mode")
+                start_result = await telescope_tools.custom_action(
+                    device_id,
+                    "method_sync",
+                    {"method": "iscope_start_view", "params": {"mode": "scenery"}}
+                )
+                
+                if start_result.get("success"):
+                    # Get device info for host
+                    device_info = device_manager.get_connected_device(device_id)
+                    host = device_info.host if device_info else "localhost"
+                    
+                    return {
+                        "success": True,
+                        "streaming": True,
+                        "rtsp_url": f"rtsp://{host}:4554/stream",
+                        "mjpeg_url": f"http://{host}:7556/1/vid",
+                        "mjpeg_live_url": f"http://{host}:7556/1/vid",
+                        "web_ui": f"http://{host}:5432/1/live",
+                        "sse_events": f"http://{host}:7556/1/events",
+                        "view_mode": "scenery",
+                        "message": "Started scenery mode with streaming"
+                    }
             
         return {
             "success": False,
@@ -593,6 +706,119 @@ async def telescope_start_streaming(ctx: Context, device_id: str) -> dict[str, A
     except Exception as e:
         await ctx.error(f"Streaming failed: {e}")
         raise ToolError(f"Failed to start streaming: {e}")
+
+
+@mcp.tool()
+@timed_tool
+async def telescope_move_verified(
+    ctx: Context, 
+    device_id: str, 
+    angle: float, 
+    speed: int = 400, 
+    duration: float = 2.0
+) -> dict[str, Any]:
+    """Move telescope with position verification.
+    
+    Executes movement and verifies position change actually occurred.
+    
+    Args:
+        ctx: FastMCP context
+        device_id: Connected telescope device ID
+        angle: Movement angle (0=North, 90=UP/East, 180=South, 270=DOWN/West)
+        speed: Movement speed (100-1000, default 400)
+        duration: Movement duration in seconds (default 2.0)
+        
+    Returns:
+        Movement result with before/after positions
+    """
+    await ensure_initialized()
+    await ctx.info(f"Starting verified movement: angle={angle}, speed={speed}, duration={duration}s")
+    
+    try:
+        # Get initial position
+        initial_pos = await telescope_tools.custom_action(
+            device_id,
+            "method_sync",
+            {"method": "scope_get_equ_coord"}
+        )
+        
+        if not initial_pos.get("success"):
+            raise ToolError("Failed to get initial position")
+            
+        initial_ra = initial_pos["result"]["result"].get("ra", 0)
+        initial_dec = initial_pos["result"]["result"].get("dec", 0)
+        
+        await ctx.info(f"Initial position: RA={initial_ra:.4f}, Dec={initial_dec:.4f}")
+        
+        # Execute movement
+        move_result = await telescope_tools.custom_action(
+            device_id,
+            "method_sync",
+            {
+                "method": "scope_speed_move",
+                "params": {
+                    "speed": speed,
+                    "angle": angle,
+                    "dur_sec": duration
+                }
+            }
+        )
+        
+        if not move_result.get("success"):
+            raise ToolError(f"Movement failed: {move_result.get('error')}")
+        
+        # Wait for movement to complete plus buffer
+        await asyncio.sleep(duration + 0.5)
+        
+        # Get final position
+        final_pos = await telescope_tools.custom_action(
+            device_id,
+            "method_sync",
+            {"method": "scope_get_equ_coord"}
+        )
+        
+        if not final_pos.get("success"):
+            raise ToolError("Failed to get final position")
+            
+        final_ra = final_pos["result"]["result"].get("ra", 0)
+        final_dec = final_pos["result"]["result"].get("dec", 0)
+        
+        # Calculate change
+        ra_change = final_ra - initial_ra
+        dec_change = final_dec - initial_dec
+        total_change = abs(ra_change) + abs(dec_change)
+        
+        await ctx.info(f"Final position: RA={final_ra:.4f}, Dec={final_dec:.4f}")
+        await ctx.info(f"Position change: ΔRA={ra_change:.4f}, ΔDec={dec_change:.4f}")
+        
+        return {
+            "success": True,
+            "movement_executed": True,
+            "position_verified": total_change > 0.001,
+            "initial_position": {
+                "ra": initial_ra,
+                "dec": initial_dec
+            },
+            "final_position": {
+                "ra": final_ra,
+                "dec": final_dec
+            },
+            "position_change": {
+                "ra_change": ra_change,
+                "dec_change": dec_change,
+                "total_change": total_change
+            },
+            "movement_params": {
+                "angle": angle,
+                "speed": speed,
+                "duration": duration
+            },
+            "message": f"Movement {'verified' if total_change > 0.001 else 'NOT verified - no position change detected'}"
+        }
+        
+    except Exception as e:
+        await ctx.error(f"Verified movement failed: {e}")
+        raise ToolError(f"Failed to execute verified movement: {e}")
 
 
 # Camera tools
