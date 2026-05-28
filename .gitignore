@@ -113,3 +113,14 @@ test_stdio_*.py
 test_sse_*.py
 test_v*.py
 test_working_*.py
+
+# --- security hardening (added 2026-05-28) ---
+.env.*
+!.env.example
+!.env.template
+!.env.sample
+*.secrets.yaml
+*.secret
+*.pem
+*.key
+*.token

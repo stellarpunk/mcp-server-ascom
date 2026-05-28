@@ -142,7 +142,12 @@ See [Development Guide](docs/development.md) for details.
 
 ## Security
 
-Local connections only by default. For remote access, enable OAuth in `.env`.
+Local connections only by default.
+
+> **WARNING (2026-05-28 audit):** OAuth/HTTPS/CORS/JWT are **NOT implemented** in code.
+> The HTTP/SSE/streamable-http transports have **no authentication**. The `.env` OAuth
+> settings are placeholders only and do not enforce any security. Use the `stdio`
+> transport, or bind to localhost (127.0.0.1) ONLY. Do not expose this server remotely.
 
 ## Troubleshooting
 
