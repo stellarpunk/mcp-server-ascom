@@ -115,3 +115,14 @@ test_v*.py
 test_working_*.py
 # credentials stay out of git (homelab-governance P0, 2026-10-18)
 /.env.real_seestar
+
+# Secret files
+.env.*
+!.env.example
+!.env.template
+!.env.sample
+*.secrets.yaml
+*.secret
+*.pem
+*.key
+*.token
