@@ -428,6 +428,5 @@ twine upload dist/*
 - `docs/development.md` - Developer guide
 - `docs/SDK_GUIDE.md` - Python SDK documentation
 - `docs/api/` - OpenAPI specification from seestar_alp
-- `docs/PRODUCTION_DEPLOYMENT.md` - Deployment guide
 - `tests/README.md` - Testing guide
 - `tests/mcp/README.md` - MCP patterns for AI
