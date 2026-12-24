@@ -22,7 +22,8 @@ Supports three protocol versions. Negotiates the best. Falls back gracefully.
 
 Off by default. Easy adoption matters.
 
-One switch enables OAuth 2.0:
+**Not implemented yet.** Authentication does not exist in the code; the setting below is a placeholder and enforces
+nothing. The planned design is one switch for OAuth 2.0:
 ```bash
 ASCOM_MCP_OAUTH_ENABLED=true
 ```
